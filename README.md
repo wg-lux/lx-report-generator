@@ -13,7 +13,7 @@ Standalone PDF renderer for persisted report templates.
 This repo includes a `devenv.nix` with Rust tooling.
 
 ```bash
-cd tools/report_pdf_renderer_rust
+cd lx-report-generator
 devenv shell
 ```
 
@@ -32,11 +32,37 @@ Open the generated file:
 xdg-open /tmp/report_example.pdf
 ```
 
+## Install From PyPI
+Once published, install the renderer with:
+
+```bash
+python -m pip install report-pdf-renderer
+```
+
+The wheel installs the Rust binary as `report_pdf_renderer` on your Python
+environment's `PATH`:
+
+```bash
+report_pdf_renderer \
+  --input examples/report_payload.json \
+  --output /tmp/report_example.pdf
+```
+
 ## Build (separate install, no devenv)
 ```bash
 cargo build --release
 # binary: target/release/report_pdf_renderer
 ```
+
+## Publishing
+Releases are built by GitHub Actions with Maturin and published through PyPI
+Trusted Publishing. Configure Trusted Publishers for the GitHub repository
+`wg-lux/lx-report-generator`, workflow `.github/workflows/release.yml`, and
+environments `testpypi` and `pypi`.
+
+Use the manual `Release` workflow for a TestPyPI rehearsal. Publish to PyPI by
+pushing a version tag that matches `Cargo.toml`, for example `version = "0.1.0"`
+with tag `v0.1.0`.
 
 ## CLI
 ```bash
@@ -61,6 +87,14 @@ Backend integration can also point to a custom path via:
 
 ```bash
 export ENDOREG_REPORT_PDF_RENDERER_BIN=/absolute/path/to/report_pdf_renderer
+```
+
+When installed from PyPI in the same runtime environment as the backend, Python
+callers can either rely on `report_pdf_renderer` being available on `PATH` or
+set the integration variable explicitly:
+
+```bash
+export ENDOREG_REPORT_PDF_RENDERER_BIN="$(command -v report_pdf_renderer)"
 ```
 
 ## Input JSON (snake_case)

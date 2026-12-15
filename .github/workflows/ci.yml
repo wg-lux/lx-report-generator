@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Rust checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run clippy
+        run: cargo clippy --locked -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Render example PDF
+        run: cargo run --locked -- --input examples/report_payload.json --output /tmp/report_example.pdf
+
+      - name: Verify PDF header
+        run: |
+          test -s /tmp/report_example.pdf
+          head -c 5 /tmp/report_example.pdf | grep -q '%PDF-'

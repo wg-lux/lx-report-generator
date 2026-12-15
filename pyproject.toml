@@ -1,0 +1,40 @@
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "report-pdf-renderer"
+description = "Standalone Rust CLI for rendering persisted report-template payloads to PDF"
+readme = "README.md"
+requires-python = ">=3.8"
+dynamic = ["version", "license"]
+keywords = ["pdf", "report", "renderer", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Topic :: Office/Business",
+    "Topic :: Printing",
+]
+
+[project.urls]
+Repository = "https://github.com/wg-lux/lx-report-generator"
+Issues = "https://github.com/wg-lux/lx-report-generator/issues"
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "Cargo.toml"
+strip = true
+locked = true
+
+[dependency-groups]
+dev = [
+    "maturin>=1.11.5,<2.0",
+    "twine>=6.1,<6.2",
+]

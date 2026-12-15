@@ -1,9 +1,13 @@
 use anyhow::{Context, Result};
 use clap::Parser;
-use printpdf::{BuiltinFont, Image, ImageTransform, Mm, PdfDocument, PdfDocumentReference, PdfLayerIndex, PdfPageIndex};
+use printpdf::{
+    BuiltinFont, Image, ImageTransform, Mm, PdfDocument, PdfDocumentReference, PdfLayerIndex,
+    PdfPageIndex,
+};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser, Debug)]
@@ -125,6 +129,14 @@ struct Renderer {
     assets_root: Option<PathBuf>,
 }
 
+fn mm(value: f64) -> Mm {
+    Mm(value as f32)
+}
+
+fn pdf_f32(value: f64) -> f32 {
+    value as f32
+}
+
 impl Renderer {
     fn new(title: &str, layout: LayoutConfig, assets_root: Option<PathBuf>) -> Result<Self> {
         let page_width_mm = layout.page_width_mm.unwrap_or(210.0);
@@ -138,7 +150,8 @@ impl Renderer {
         let section_spacing_mm = layout.section_spacing_mm.unwrap_or(6.0);
         let image_spacing_mm = layout.image_spacing_mm.unwrap_or(4.0);
 
-        let (doc, page, layer) = PdfDocument::new(title, Mm(page_width_mm), Mm(page_height_mm), "layer_1");
+        let (doc, page, layer) =
+            PdfDocument::new(title, mm(page_width_mm), mm(page_height_mm), "layer_1");
         let font_regular = doc.add_builtin_font(BuiltinFont::Helvetica)?;
         let font_bold = doc.add_builtin_font(BuiltinFont::HelveticaBold)?;
 
@@ -174,7 +187,9 @@ impl Renderer {
     fn ensure_vertical_space(&mut self, needed_mm: f64) {
         let limit_y = self.margin_bottom_mm;
         if self.cursor_y_mm - needed_mm < limit_y {
-            let (page, layer) = self.doc.add_page(Mm(self.page_width_mm), Mm(self.page_height_mm), "layer");
+            let (page, layer) =
+                self.doc
+                    .add_page(mm(self.page_width_mm), mm(self.page_height_mm), "layer");
             self.page = page;
             self.layer = layer;
             self.cursor_y_mm = self.page_height_mm - self.margin_top_mm;
@@ -184,8 +199,18 @@ impl Renderer {
     fn draw_text_line(&mut self, text: &str, font_size_pt: f64, bold: bool) {
         self.ensure_vertical_space(self.line_height_mm);
         let layer = self.current_layer();
-        let font = if bold { &self.font_bold } else { &self.font_regular };
-        layer.use_text(text, font_size_pt, Mm(self.margin_left_mm), Mm(self.cursor_y_mm), font);
+        let font = if bold {
+            &self.font_bold
+        } else {
+            &self.font_regular
+        };
+        layer.use_text(
+            text,
+            pdf_f32(font_size_pt),
+            mm(self.margin_left_mm),
+            mm(self.cursor_y_mm),
+            font,
+        );
         self.cursor_y_mm -= self.line_height_mm;
     }
 
@@ -276,7 +301,10 @@ impl Renderer {
         let dyn_img = match image::open(&resolved) {
             Ok(img) => img,
             Err(err) => {
-                self.draw_paragraph(&format!("[image missing: {} ({})]", resolved.display(), err), 9.0);
+                self.draw_paragraph(
+                    &format!("[image missing: {} ({})]", resolved.display(), err),
+                    9.0,
+                );
                 return;
             }
         };
@@ -289,7 +317,11 @@ impl Renderer {
 
         let target_w = width_mm.unwrap_or(self.content_width_mm().min(120.0));
         let target_h = height_mm.unwrap_or(target_w * (img_h_px / img_w_px));
-        let extra_caption = if caption.is_some() { self.line_height_mm + self.image_spacing_mm } else { 0.0 };
+        let extra_caption = if caption.is_some() {
+            self.line_height_mm + self.image_spacing_mm
+        } else {
+            0.0
+        };
         self.ensure_vertical_space(target_h + extra_caption + self.image_spacing_mm);
 
         let image = Image::from_dynamic_image(&dyn_img);
@@ -298,18 +330,26 @@ impl Renderer {
         let dpi = 300.0;
         let img_w_mm_native = img_w_px * 25.4 / dpi;
         let img_h_mm_native = img_h_px * 25.4 / dpi;
-        let scale_x = if img_w_mm_native > 0.0 { target_w / img_w_mm_native } else { 1.0 };
-        let scale_y = if img_h_mm_native > 0.0 { target_h / img_h_mm_native } else { 1.0 };
+        let scale_x = if img_w_mm_native > 0.0 {
+            target_w / img_w_mm_native
+        } else {
+            1.0
+        };
+        let scale_y = if img_h_mm_native > 0.0 {
+            target_h / img_h_mm_native
+        } else {
+            1.0
+        };
 
         image.add_to_layer(
             layer.clone(),
             ImageTransform {
-                translate_x: Some(Mm(self.margin_left_mm)),
-                translate_y: Some(Mm(self.cursor_y_mm - target_h)),
+                translate_x: Some(mm(self.margin_left_mm)),
+                translate_y: Some(mm(self.cursor_y_mm - target_h)),
                 rotate: None,
-                scale_x: Some(scale_x),
-                scale_y: Some(scale_y),
-                dpi: Some(dpi),
+                scale_x: Some(pdf_f32(scale_x)),
+                scale_y: Some(pdf_f32(scale_y)),
+                dpi: Some(pdf_f32(dpi)),
             },
         );
 
@@ -355,8 +395,8 @@ impl Renderer {
                     layer.use_text(
                         "[img missing]",
                         8.0,
-                        Mm(x),
-                        Mm(y_top - 4.0),
+                        mm(x),
+                        mm(y_top - 4.0),
                         &self.font_regular,
                     );
                     if col == cols - 1 || idx == image_paths.len() - 1 {
@@ -372,18 +412,26 @@ impl Renderer {
             let dpi = 300.0;
             let native_w_mm = img_w_px * 25.4 / dpi;
             let native_h_mm = img_h_px * 25.4 / dpi;
-            let scale_x = if native_w_mm > 0.0 { w / native_w_mm } else { 1.0 };
-            let scale_y = if native_h_mm > 0.0 { h / native_h_mm } else { 1.0 };
+            let scale_x = if native_w_mm > 0.0 {
+                w / native_w_mm
+            } else {
+                1.0
+            };
+            let scale_y = if native_h_mm > 0.0 {
+                h / native_h_mm
+            } else {
+                1.0
+            };
 
             image.add_to_layer(
                 self.current_layer(),
                 ImageTransform {
-                    translate_x: Some(Mm(x)),
-                    translate_y: Some(Mm(y_top - h)),
+                    translate_x: Some(mm(x)),
+                    translate_y: Some(mm(y_top - h)),
                     rotate: None,
-                    scale_x: Some(scale_x),
-                    scale_y: Some(scale_y),
-                    dpi: Some(dpi),
+                    scale_x: Some(pdf_f32(scale_x)),
+                    scale_y: Some(pdf_f32(scale_y)),
+                    dpi: Some(pdf_f32(dpi)),
                 },
             );
 
@@ -392,8 +440,8 @@ impl Renderer {
                     self.current_layer().use_text(
                         cap,
                         8.0,
-                        Mm(x),
-                        Mm(y_top - h - 3.0),
+                        mm(x),
+                        mm(y_top - h - 3.0),
                         &self.font_regular,
                     );
                 }
@@ -413,10 +461,18 @@ impl Renderer {
         }
         if let Some(h) = &payload.header {
             let mut meta_lines = Vec::new();
-            if let Some(v) = &h.center_name { meta_lines.push(format!("Center: {}", v)); }
-            if let Some(v) = &h.patient_label { meta_lines.push(format!("Patient: {}", v)); }
-            if let Some(v) = &h.examination_date { meta_lines.push(format!("Examination date: {}", v)); }
-            if let Some(v) = &h.report_version { meta_lines.push(format!("Version: {}", v)); }
+            if let Some(v) = &h.center_name {
+                meta_lines.push(format!("Center: {}", v));
+            }
+            if let Some(v) = &h.patient_label {
+                meta_lines.push(format!("Patient: {}", v));
+            }
+            if let Some(v) = &h.examination_date {
+                meta_lines.push(format!("Examination date: {}", v));
+            }
+            if let Some(v) = &h.report_version {
+                meta_lines.push(format!("Version: {}", v));
+            }
             if !meta_lines.is_empty() {
                 self.draw_paragraph(&meta_lines.join(" | "), 9.0);
             }
@@ -428,8 +484,14 @@ impl Renderer {
         match block {
             Block::Heading { text, level } => self.draw_heading(&text, level.unwrap_or(2)),
             Block::Paragraph { text } => self.draw_paragraph(&text, 11.0),
-            Block::Spacer { height_mm } => self.draw_spacer(height_mm.unwrap_or(self.paragraph_spacing_mm)),
-            Block::SentenceGroup { section_title, variables, sentences } => {
+            Block::Spacer { height_mm } => {
+                self.draw_spacer(height_mm.unwrap_or(self.paragraph_spacing_mm))
+            }
+            Block::SentenceGroup {
+                section_title,
+                variables,
+                sentences,
+            } => {
                 if let Some(t) = section_title {
                     self.draw_heading(&t, 2);
                 }
@@ -452,26 +514,35 @@ impl Renderer {
                 }
                 self.draw_paragraph(&rendered_lines.join("\n"), 11.0);
             }
-            Block::Image { image_path, caption, width_mm, height_mm } => {
-                self.draw_image_block(&image_path, caption.as_deref(), width_mm, height_mm)
-            }
-            Block::ImageGrid { title, columns, cell_width_mm, cell_height_mm, image_paths, captions } => {
-                self.draw_image_grid(
-                    title.as_deref(),
-                    columns.unwrap_or(3),
-                    cell_width_mm,
-                    cell_height_mm,
-                    &image_paths,
-                    captions.as_deref(),
-                )
-            }
+            Block::Image {
+                image_path,
+                caption,
+                width_mm,
+                height_mm,
+            } => self.draw_image_block(&image_path, caption.as_deref(), width_mm, height_mm),
+            Block::ImageGrid {
+                title,
+                columns,
+                cell_width_mm,
+                cell_height_mm,
+                image_paths,
+                captions,
+            } => self.draw_image_grid(
+                title.as_deref(),
+                columns.unwrap_or(3),
+                cell_width_mm,
+                cell_height_mm,
+                &image_paths,
+                captions.as_deref(),
+            ),
         }
     }
 
     fn save(self, out_path: &Path) -> Result<()> {
-        let mut file = fs::File::create(out_path)
+        let file = fs::File::create(out_path)
             .with_context(|| format!("create output file {}", out_path.display()))?;
-        self.doc.save(&mut file)?;
+        let mut writer = BufWriter::new(file);
+        self.doc.save(&mut writer)?;
         Ok(())
     }
 }
