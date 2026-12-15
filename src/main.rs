@@ -7,7 +7,7 @@ use printpdf::{
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser, Debug)]
@@ -543,6 +543,9 @@ impl Renderer {
             .with_context(|| format!("create output file {}", out_path.display()))?;
         let mut writer = BufWriter::new(file);
         self.doc.save(&mut writer)?;
+        writer
+            .flush()
+            .with_context(|| format!("flush output file {}", out_path.display()))?;
         Ok(())
     }
 }
