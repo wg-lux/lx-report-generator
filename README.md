@@ -51,7 +51,7 @@ xdg-open /tmp/report_example.pdf
 Once published, install the renderer with:
 
 ```bash
-python -m pip install report-pdf-renderer
+python -m pip install lx-report-generator
 ```
 
 The wheel installs the Rust binary as `report_pdf_renderer` on your Python
@@ -70,14 +70,33 @@ cargo build --release
 ```
 
 ## Publishing
-Releases are built by GitHub Actions with Maturin and published through PyPI
-Trusted Publishing. Configure Trusted Publishers for the GitHub repository
-`wg-lux/lx-report-generator`, workflow `.github/workflows/release.yml`, and
-environments `testpypi` and `pypi`.
+The Python package is called `lx-report-generator`; the program it installs is
+still `report_pdf_renderer`. Version 0.1.0 was published as
+`report-pdf-renderer`. The version number comes from `Cargo.toml`.
 
-Use the manual `Release` workflow for a TestPyPI rehearsal. Publish to PyPI by
-pushing a version tag that matches `Cargo.toml`, for example `version = "0.1.0"`
-with tag `v0.1.0`.
+### Manually
+Needs Podman or Docker, and `uv`. This builds the Linux x86-64 wheel and the
+source distribution:
+
+```bash
+make release   # build, test in a clean container, check the metadata
+make publish   # test again, then upload to PyPI
+```
+
+`make publish` uses the token in `~/.pypirc`, or asks for one. The first upload of
+a new project needs a token that is valid for the whole account. Other systems install from the source
+distribution and need a Rust toolchain.
+
+### With GitHub Actions
+The `Release` workflow builds wheels for Linux, macOS and Windows and publishes
+them through PyPI Trusted Publishing. Configure a Trusted Publisher for the
+project `lx-report-generator`, repository `wg-lux/lx-report-generator`, workflow
+`release.yml`, and environments `testpypi` and `pypi`.
+
+Run the workflow manually for a TestPyPI rehearsal. Push a version tag that
+matches `Cargo.toml`, for example `v0.1.1`, to publish to PyPI. PyPI rejects
+files that already exist, so use either the manual route or the workflow for a
+version, not both.
 
 ## Setup For `endoreg_db` Runtime
 
