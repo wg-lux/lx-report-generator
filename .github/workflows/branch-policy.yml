@@ -25,5 +25,5 @@ jobs:
               prototype|release/*|hotfix/*|dependabot/*) exit 0 ;;
             esac
           fi
-          echo "::error::Pull requests to main must come from prototype, release/* or hotfix/* in this repository. Target prototype instead; see BRANCHING.md."
+          echo "::error::Pull requests to main must come from prototype, release/*, hotfix/* or dependabot/* in this repository. Target prototype instead; see BRANCHING.md."
           exit 1

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::Parser;
 use printpdf::{
     BuiltinFont, Image, ImageTransform, Mm, PdfDocument, PdfDocumentReference, PdfLayerIndex,
@@ -129,6 +129,77 @@ struct Renderer {
     assets_root: Option<PathBuf>,
 }
 
+/// Largest page side that PDF viewers accept: 14,400 pt (ISO 32000-1, Annex C).
+const MAX_PAGE_SIDE_MM: f64 = 5080.0;
+
+/// Smallest width or height accepted for an image, a grid cell or a page.
+const MIN_SIZE_MM: f64 = 0.1;
+
+/// Font size of image and grid captions.
+const CAPTION_FONT_PT: f64 = 9.0;
+const GRID_CAPTION_FONT_PT: f64 = 8.0;
+
+/// Checks one layout length. Every accepted value fits in a finite `f32`,
+/// so the conversion in `mm` cannot produce infinity.
+fn check_layout_mm(name: &str, value: f64, min: f64) -> Result<f64> {
+    if value.is_finite() && (min..=MAX_PAGE_SIDE_MM).contains(&value) {
+        Ok(value)
+    } else {
+        bail!("layout.{name} must be between {min} and {MAX_PAGE_SIDE_MM} mm, got {value:?}")
+    }
+}
+
+/// Returns a block's optional length if it is usable, otherwise `None`, so
+/// that the caller falls back to its default and the rest of the PDF renders.
+fn usable_block_mm(field: &str, value: Option<f64>, min: f64, max: f64) -> Option<f64> {
+    match value {
+        Some(v) if v.is_finite() && v >= min && v <= max => Some(v),
+        Some(v) => {
+            eprintln!("warning: ignoring {field} = {v:?}: must be between {min} and {max} mm");
+            None
+        }
+        None => None,
+    }
+}
+
+/// Text shown in the PDF when an image cannot be loaded. It names only the
+/// file, so that server paths and OS error messages stay out of the report.
+fn missing_image_placeholder(raw_path: &str) -> String {
+    let name = Path::new(raw_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.is_empty() {
+        "[image missing]".to_string()
+    } else {
+        format!("[image missing: {name}]")
+    }
+}
+
+/// Rough number of Helvetica characters that fit in `width_mm`.
+fn chars_for_width(width_mm: f64, font_size_pt: f64) -> usize {
+    let avg_char_mm = (font_size_pt * 0.352_778_f64) * 0.48;
+    let chars = (width_mm / avg_char_mm).floor();
+    if chars.is_finite() && chars > 0.0 {
+        chars as usize
+    } else {
+        0
+    }
+}
+
+/// Shortens `text` with a trailing "..." so that it fits in `width_mm`.
+fn fit_to_width(text: &str, width_mm: f64, font_size_pt: f64) -> String {
+    let max_chars = chars_for_width(width_mm, font_size_pt);
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    if max_chars <= 3 {
+        return ".".repeat(max_chars);
+    }
+    let kept: String = text.chars().take(max_chars - 3).collect();
+    format!("{}...", kept.trim_end())
+}
+
 fn mm(value: f64) -> Mm {
     Mm(value as f32)
 }
@@ -149,6 +220,26 @@ impl Renderer {
         let paragraph_spacing_mm = layout.paragraph_spacing_mm.unwrap_or(3.0);
         let section_spacing_mm = layout.section_spacing_mm.unwrap_or(6.0);
         let image_spacing_mm = layout.image_spacing_mm.unwrap_or(4.0);
+
+        let page_width_mm = check_layout_mm("page_width_mm", page_width_mm, MIN_SIZE_MM)?;
+        let page_height_mm = check_layout_mm("page_height_mm", page_height_mm, MIN_SIZE_MM)?;
+        let margin_left_mm = check_layout_mm("margin_left_mm", margin_left_mm, 0.0)?;
+        let margin_right_mm = check_layout_mm("margin_right_mm", margin_right_mm, 0.0)?;
+        let margin_top_mm = check_layout_mm("margin_top_mm", margin_top_mm, 0.0)?;
+        let margin_bottom_mm = check_layout_mm("margin_bottom_mm", margin_bottom_mm, 0.0)?;
+        let line_height_mm = check_layout_mm("line_height_mm", line_height_mm, MIN_SIZE_MM)?;
+        let paragraph_spacing_mm =
+            check_layout_mm("paragraph_spacing_mm", paragraph_spacing_mm, 0.0)?;
+        let section_spacing_mm = check_layout_mm("section_spacing_mm", section_spacing_mm, 0.0)?;
+        let image_spacing_mm = check_layout_mm("image_spacing_mm", image_spacing_mm, 0.0)?;
+        if margin_left_mm + margin_right_mm >= page_width_mm {
+            bail!("layout: left and right margins leave no room on a {page_width_mm} mm wide page");
+        }
+        if margin_top_mm + margin_bottom_mm >= page_height_mm {
+            bail!(
+                "layout: top and bottom margins leave no room on a {page_height_mm} mm high page"
+            );
+        }
 
         let (doc, page, layer) =
             PdfDocument::new(title, mm(page_width_mm), mm(page_height_mm), "layer_1");
@@ -215,9 +306,7 @@ impl Renderer {
     }
 
     fn estimate_chars_per_line(&self, font_size_pt: f64) -> usize {
-        let width_mm = self.content_width_mm();
-        let avg_char_mm = (font_size_pt * 0.352_778_f64) * 0.48;
-        ((width_mm / avg_char_mm).floor() as usize).max(20)
+        chars_for_width(self.content_width_mm(), font_size_pt).max(20)
     }
 
     fn wrap_text(&self, text: &str, font_size_pt: f64) -> Vec<String> {
@@ -250,12 +339,20 @@ impl Renderer {
         out
     }
 
+    fn paragraph_height_mm(&self, line_count: usize) -> f64 {
+        (line_count as f64 * self.line_height_mm) + self.paragraph_spacing_mm
+    }
+
     fn draw_paragraph(&mut self, text: &str, font_size_pt: f64) {
         let lines = self.wrap_text(text, font_size_pt);
-        let needed = (lines.len() as f64 * self.line_height_mm) + self.paragraph_spacing_mm;
-        self.ensure_vertical_space(needed);
+        self.ensure_vertical_space(self.paragraph_height_mm(lines.len()));
+        self.draw_lines(&lines, font_size_pt);
+    }
+
+    /// Draws lines that the caller has already made room for.
+    fn draw_lines(&mut self, lines: &[String], font_size_pt: f64) {
         for line in lines {
-            self.draw_text_line(&line, font_size_pt, false);
+            self.draw_text_line(line, font_size_pt, false);
         }
         self.cursor_y_mm -= self.paragraph_spacing_mm;
     }
@@ -301,10 +398,8 @@ impl Renderer {
         let dyn_img = match image::open(&resolved) {
             Ok(img) => img,
             Err(err) => {
-                self.draw_paragraph(
-                    &format!("[image missing: {} ({})]", resolved.display(), err),
-                    9.0,
-                );
+                eprintln!("warning: cannot load image {}: {err}", resolved.display());
+                self.draw_paragraph(&missing_image_placeholder(image_path), CAPTION_FONT_PT);
                 return;
             }
         };
@@ -315,14 +410,26 @@ impl Renderer {
             return;
         }
 
+        let width_mm = usable_block_mm("image.width_mm", width_mm, MIN_SIZE_MM, self.page_width_mm);
+        let height_mm = usable_block_mm(
+            "image.height_mm",
+            height_mm,
+            MIN_SIZE_MM,
+            self.page_height_mm,
+        );
         let target_w = width_mm.unwrap_or(self.content_width_mm().min(120.0));
         let target_h = height_mm.unwrap_or(target_w * (img_h_px / img_w_px));
-        let extra_caption = if caption.is_some() {
-            self.line_height_mm + self.image_spacing_mm
+        // Reserve room for the whole wrapped caption, so that a page break
+        // cannot separate it from its image.
+        let caption_lines = caption
+            .map(|c| self.wrap_text(c, CAPTION_FONT_PT))
+            .unwrap_or_default();
+        let caption_h = if caption.is_some() {
+            self.paragraph_height_mm(caption_lines.len())
         } else {
             0.0
         };
-        self.ensure_vertical_space(target_h + extra_caption + self.image_spacing_mm);
+        self.ensure_vertical_space(target_h + self.image_spacing_mm + caption_h);
 
         let image = Image::from_dynamic_image(&dyn_img);
         let layer = self.current_layer();
@@ -354,8 +461,8 @@ impl Renderer {
         );
 
         self.cursor_y_mm -= target_h + self.image_spacing_mm;
-        if let Some(c) = caption {
-            self.draw_paragraph(c, 9.0);
+        if caption.is_some() {
+            self.draw_lines(&caption_lines, CAPTION_FONT_PT);
         }
     }
 
@@ -374,6 +481,18 @@ impl Renderer {
         let cols = columns.max(1);
         let gap = self.image_spacing_mm;
         let total_gap = gap * ((cols - 1) as f64);
+        let cell_width_mm = usable_block_mm(
+            "image_grid.cell_width_mm",
+            cell_width_mm,
+            MIN_SIZE_MM,
+            self.page_width_mm,
+        );
+        let cell_height_mm = usable_block_mm(
+            "image_grid.cell_height_mm",
+            cell_height_mm,
+            MIN_SIZE_MM,
+            self.page_height_mm,
+        );
         let w = cell_width_mm.unwrap_or((self.content_width_mm() - total_gap) / cols as f64);
         let h = cell_height_mm.unwrap_or(w * 0.75);
 
@@ -390,7 +509,8 @@ impl Renderer {
             let resolved = self.resolve_image_path(img_path);
             let dyn_img = match image::open(&resolved) {
                 Ok(img) => img,
-                Err(_) => {
+                Err(err) => {
+                    eprintln!("warning: cannot load image {}: {err}", resolved.display());
                     let layer = self.current_layer();
                     layer.use_text(
                         "[img missing]",
@@ -438,8 +558,8 @@ impl Renderer {
             if let Some(caps) = captions {
                 if let Some(cap) = caps.get(idx) {
                     self.current_layer().use_text(
-                        cap,
-                        8.0,
+                        fit_to_width(cap, w, GRID_CAPTION_FONT_PT),
+                        pdf_f32(GRID_CAPTION_FONT_PT),
                         mm(x),
                         mm(y_top - h - 3.0),
                         &self.font_regular,
@@ -485,6 +605,8 @@ impl Renderer {
             Block::Heading { text, level } => self.draw_heading(&text, level.unwrap_or(2)),
             Block::Paragraph { text } => self.draw_paragraph(&text, 11.0),
             Block::Spacer { height_mm } => {
+                let height_mm =
+                    usable_block_mm("spacer.height_mm", height_mm, 0.0, self.page_height_mm);
                 self.draw_spacer(height_mm.unwrap_or(self.paragraph_spacing_mm))
             }
             Block::SentenceGroup {
@@ -588,4 +710,99 @@ fn main() -> Result<()> {
     }
     renderer.save(&cli.output)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layout_with(f: impl FnOnce(&mut LayoutConfig)) -> LayoutConfig {
+        let mut layout = LayoutConfig::default();
+        f(&mut layout);
+        layout
+    }
+
+    #[test]
+    fn default_layout_is_accepted() {
+        assert!(Renderer::new("t", LayoutConfig::default(), None).is_ok());
+    }
+
+    #[test]
+    fn page_size_beyond_f32_is_rejected() {
+        let layout = layout_with(|l| l.page_width_mm = Some(1e300));
+        let err = Renderer::new("t", layout, None).err().expect("must fail");
+        assert!(err.to_string().contains("page_width_mm"), "{err}");
+    }
+
+    #[test]
+    fn page_size_beyond_pdf_limit_is_rejected() {
+        let layout = layout_with(|l| l.page_height_mm = Some(MAX_PAGE_SIDE_MM + 1.0));
+        assert!(Renderer::new("t", layout, None).is_err());
+    }
+
+    #[test]
+    fn negative_and_overlapping_margins_are_rejected() {
+        let negative = layout_with(|l| l.margin_top_mm = Some(-1.0));
+        assert!(Renderer::new("t", negative, None).is_err());
+        let overlapping = layout_with(|l| {
+            l.margin_left_mm = Some(105.0);
+            l.margin_right_mm = Some(105.0);
+        });
+        assert!(Renderer::new("t", overlapping, None).is_err());
+    }
+
+    #[test]
+    fn oversized_block_lengths_fall_back_to_defaults() {
+        assert_eq!(usable_block_mm("x", Some(1e300), 0.1, 210.0), None);
+        assert_eq!(usable_block_mm("x", Some(-5.0), 0.0, 210.0), None);
+        assert_eq!(usable_block_mm("x", Some(50.0), 0.1, 210.0), Some(50.0));
+        assert_eq!(usable_block_mm("x", None, 0.1, 210.0), None);
+    }
+
+    #[test]
+    fn missing_image_placeholder_hides_directories() {
+        let text = missing_image_placeholder("/srv/secret/patients/42/frame.png");
+        assert_eq!(text, "[image missing: frame.png]");
+        assert_eq!(missing_image_placeholder(""), "[image missing]");
+    }
+
+    #[test]
+    fn grid_captions_are_shortened_to_the_cell_width() {
+        let width_mm = 40.0;
+        let max_chars = chars_for_width(width_mm, GRID_CAPTION_FONT_PT);
+        let long = "a very long caption that cannot possibly fit into one narrow grid cell";
+        let fitted = fit_to_width(long, width_mm, GRID_CAPTION_FONT_PT);
+        assert!(fitted.chars().count() <= max_chars, "{fitted}");
+        assert!(fitted.ends_with("..."));
+        assert_eq!(
+            fit_to_width("short", width_mm, GRID_CAPTION_FONT_PT),
+            "short"
+        );
+    }
+
+    #[test]
+    fn image_and_wrapped_caption_move_to_the_next_page_together() {
+        let dir = std::env::temp_dir().join(format!("report-renderer-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::new(10, 10)
+            .save(dir.join("square.png"))
+            .unwrap();
+
+        let mut r = Renderer::new("t", LayoutConfig::default(), Some(dir.clone())).unwrap();
+        let caption = "word ".repeat(80);
+        let caption_lines = r.wrap_text(&caption, CAPTION_FONT_PT).len();
+        assert!(caption_lines > 1);
+        let (w, h) = (50.0, 50.0);
+        let block_h = h + r.image_spacing_mm + r.paragraph_height_mm(caption_lines);
+
+        // Room for the image and one caption line, but not for the whole caption.
+        r.cursor_y_mm = r.margin_bottom_mm + h + r.image_spacing_mm + r.line_height_mm * 1.5;
+        let first_page = r.page;
+        r.draw_image_block("square.png", Some(&caption), Some(w), Some(h));
+        fs::remove_dir_all(&dir).ok();
+
+        assert_ne!(r.page, first_page);
+        let page_top = r.page_height_mm - r.margin_top_mm;
+        assert!((r.cursor_y_mm - (page_top - block_h)).abs() < 1e-9);
+    }
 }
