@@ -6,12 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-17
+
 ### Added
 
 - An MIT `LICENSE` file. Wheels and the sdist now include the license text.
 
 ### Changed
 
+- Updated `anyhow`, `clap`, `serde` and `serde_json` to their latest patch and
+  minor versions.
+- Workflow actions moved to their current major versions
+  (`actions/checkout` v7, `actions/upload-artifact` v7,
+  `actions/download-artifact` v8, `actions/setup-python` v7).
 - Dependabot updates now target `prototype`. `image` stays on 0.24, the
   version that `printpdf` 0.7 uses.
 
@@ -68,7 +75,8 @@ All notable changes to this project are documented here. The format follows
 
 First release, published as `report-pdf-renderer`.
 
-[Unreleased]: https://github.com/wg-lux/lx-report-generator/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/wg-lux/lx-report-generator/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/wg-lux/lx-report-generator/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/wg-lux/lx-report-generator/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/wg-lux/lx-report-generator/releases/tag/v0.1.1
 [0.1.0]: https://pypi.org/project/report-pdf-renderer/0.1.0/
