@@ -3,6 +3,9 @@ updates:
   # Keeps the SHA-pinned workflow actions current.
   - package-ecosystem: github-actions
     directory: /
+    # Updates go through prototype like any other change (see BRANCHING.md).
+    # Security updates still target main.
+    target-branch: prototype
     schedule:
       interval: monthly
     groups:
@@ -11,8 +14,14 @@ updates:
 
   - package-ecosystem: cargo
     directory: /
+    target-branch: prototype
     schedule:
       interval: monthly
     groups:
       cargo-minor:
         update-types: [minor, patch]
+    ignore:
+      # printpdf 0.7 uses image 0.24 types in its API (Image::from_dynamic_image),
+      # so image must stay on 0.24 until printpdf is upgraded.
+      - dependency-name: image
+        versions: [">=0.25"]

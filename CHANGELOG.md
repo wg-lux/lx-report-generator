@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format follows
 
 - An MIT `LICENSE` file. Wheels and the sdist now include the license text.
 
+### Changed
+
+- Dependabot updates now target `prototype`. `image` stays on 0.24, the
+  version that `printpdf` 0.7 uses.
+
 ## [0.1.2] - 2026-12-17
 
 ### Fixed
