@@ -1,8 +1,13 @@
 [package]
 name = "report_pdf_renderer"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
+description = "Standalone Rust CLI for rendering persisted report-template payloads to PDF"
+readme = "README.md"
+repository = "https://github.com/wg-lux/lx-report-generator"
 license = "MIT"
+keywords = ["pdf", "report", "renderer", "cli"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 anyhow = "1"

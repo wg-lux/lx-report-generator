@@ -1,4 +1,4 @@
-# AGENTS.md (report_pdf_renderer_rust)
+# AGENTS.md (lx-report-generator)
 
 ## Purpose
 Standalone Rust CLI that renders persisted report-template payloads to PDF.
@@ -31,10 +31,15 @@ This tool is intended to be installed separately and called from Python (`subpro
 
 ## Local development
 ```bash
-cd tools/report_pdf_renderer_rust
-devenv shell
+devenv shell   # or let direnv load it
+cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
 cargo run -- --input examples/report_payload.json --output /tmp/report_example.pdf
 ```
+
+## Versioning and releases
+- The version lives in `Cargo.toml`; keep `Cargo.lock` and `CHANGELOG.md` in step (`scripts/check-version.sh` checks this in CI)
+- Record user-visible changes under `## [Unreleased]` in `CHANGELOG.md`
+- Branch from `prototype`; releases follow `BRANCHING.md` and the "Releasing" section of `README.md`
 
 ## Integration with endoreg_db
 - Python wrapper reads `ENDOREG_REPORT_PDF_RENDERER_BIN`
