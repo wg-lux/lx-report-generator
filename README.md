@@ -203,4 +203,4 @@ workflow or the manual route for a version, not both.
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).
