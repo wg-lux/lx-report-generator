@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
 - A wrapped image caption now stays on the same page as its image.
 - Grid captions are shortened to fit their cell instead of overlapping the
   neighbouring cells.
+- An image grid row always fits the page width. A `cell_width_mm` that would
+  make the row overflow is ignored with a warning.
 
 ### Security
 

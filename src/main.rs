@@ -466,6 +466,36 @@ impl Renderer {
         }
     }
 
+    /// Cell width and column gap for a grid row. The whole row, gaps
+    /// included, always fits in the content width: a requested cell width
+    /// that would overflow is ignored, and with very many columns the gaps
+    /// are dropped.
+    fn grid_cell_width_and_gap(&self, cols: usize, requested_mm: Option<f64>) -> (f64, f64) {
+        let content = self.content_width_mm();
+        let mut gap = self.image_spacing_mm;
+        if gap * (cols - 1) as f64 + MIN_SIZE_MM * cols as f64 > content {
+            gap = 0.0;
+        }
+        let total_gap = gap * (cols - 1) as f64;
+        let fitted = (content - total_gap) / cols as f64;
+        let requested = usable_block_mm(
+            "image_grid.cell_width_mm",
+            requested_mm,
+            MIN_SIZE_MM,
+            content,
+        );
+        match requested {
+            Some(w) if w * cols as f64 + total_gap <= content + 1e-9 => (w, gap),
+            Some(w) => {
+                eprintln!(
+                    "warning: ignoring image_grid.cell_width_mm = {w:?}: {cols} columns do not fit in {content:?} mm"
+                );
+                (fitted, gap)
+            }
+            None => (fitted, gap),
+        }
+    }
+
     fn draw_image_grid(
         &mut self,
         title: Option<&str>,
@@ -479,21 +509,13 @@ impl Renderer {
             self.draw_heading(t, 3);
         }
         let cols = columns.max(1);
-        let gap = self.image_spacing_mm;
-        let total_gap = gap * ((cols - 1) as f64);
-        let cell_width_mm = usable_block_mm(
-            "image_grid.cell_width_mm",
-            cell_width_mm,
-            MIN_SIZE_MM,
-            self.page_width_mm,
-        );
+        let (w, gap) = self.grid_cell_width_and_gap(cols, cell_width_mm);
         let cell_height_mm = usable_block_mm(
             "image_grid.cell_height_mm",
             cell_height_mm,
             MIN_SIZE_MM,
             self.page_height_mm,
         );
-        let w = cell_width_mm.unwrap_or((self.content_width_mm() - total_gap) / cols as f64);
         let h = cell_height_mm.unwrap_or(w * 0.75);
 
         for (idx, img_path) in image_paths.iter().enumerate() {
@@ -757,6 +779,22 @@ mod tests {
         assert_eq!(usable_block_mm("x", Some(-5.0), 0.0, 210.0), None);
         assert_eq!(usable_block_mm("x", Some(50.0), 0.1, 210.0), Some(50.0));
         assert_eq!(usable_block_mm("x", None, 0.1, 210.0), None);
+    }
+
+    #[test]
+    fn grid_rows_always_fit_the_content_width() {
+        let r = Renderer::new("t", LayoutConfig::default(), None).unwrap();
+        let content = r.content_width_mm();
+        let row = |cols: usize, (w, gap): (f64, f64)| w * cols as f64 + gap * (cols - 1) as f64;
+
+        // Each 100 mm cell fits the page, but three of them do not.
+        let sized = r.grid_cell_width_and_gap(3, Some(100.0));
+        assert!(row(3, sized) <= content + 1e-9, "{sized:?}");
+        // A width that fits is kept.
+        assert_eq!(r.grid_cell_width_and_gap(3, Some(40.0)).0, 40.0);
+        // So many columns that the gaps alone would overflow.
+        let many = r.grid_cell_width_and_gap(200, None);
+        assert!(many.0 > 0.0 && row(200, many) <= content + 1e-9, "{many:?}");
     }
 
     #[test]
