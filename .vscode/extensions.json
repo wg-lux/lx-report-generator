@@ -1,0 +1,4 @@
+{
+    "recommendations": ["mkhl.direnv"],
+    "unwantedRecommendations": ["arrterian.nix-env-selector"]
+}
