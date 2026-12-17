@@ -184,7 +184,13 @@ The Python package is `lx-report-generator`, and the version comes from
    tag is on `main`. It builds the wheels and the sdist, publishes them to PyPI
    through Trusted Publishing, and creates a GitHub release with the changelog
    notes.
-5. Merge `main` back into `prototype`.
+5. Merge `main` back into `prototype` with a pull request from `main` to
+   `prototype`, using a merge commit.
+
+`main` and `prototype` are protected by repository rulesets: changes need a pull
+request with passing `Rust checks` and `Version and changelog`, and review
+threads must be resolved. Force pushes and deletion are blocked. `main` accepts
+only merge commits from `prototype`, `release/*`, `hotfix/*` or `dependabot/*`.
 
 To rehearse a release, run the `Release` workflow by hand from `prototype`. It
 publishes to TestPyPI, and only versions that are not there yet are accepted.
