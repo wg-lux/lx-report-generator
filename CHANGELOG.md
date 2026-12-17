@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An MIT `LICENSE` file. Wheels and the sdist now include the license text.
+
 ## [0.1.2] - 2026-12-17
 
 ### Fixed
