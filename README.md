@@ -157,9 +157,9 @@ CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 `Cargo.lock` and [CHANGELOG.md](CHANGELOG.md) match the version in
 `Cargo.toml`.
 
-Work happens on `feature/*` and `fix/*` branches off `prototype`. Releases
-merge `prototype` into `main`. [BRANCHING.md](BRANCHING.md) describes the
-policy.
+Work happens on `feature/*` and `fix/*` branches off `prototype`. `main`
+follows `prototype` by a daily fast-forward, and releases are tags on `main`.
+[BRANCHING.md](BRANCHING.md) describes the policy.
 
 ## Releasing
 
@@ -170,9 +170,10 @@ The Python package is `lx-report-generator`, and the version comes from
    `cargo update -p report_pdf_renderer` to update `Cargo.lock`.
 2. Move the `Unreleased` entries in `CHANGELOG.md` under a new
    `## [X.Y.Z] - YYYY-MM-DD` heading and update the links at the bottom.
-3. Open a pull request from `prototype` to `main` and merge it with a **merge
-   commit**.
-4. Tag the merge commit on `main` and push the tag:
+3. Merge these changes into `prototype` through a pull request. Wait for the
+   daily promotion, or run the `Daily promotion` workflow by hand, until `main`
+   contains them.
+4. Tag the commit `main` points to and push the tag:
 
    ```bash
    git switch main && git pull
@@ -184,13 +185,13 @@ The Python package is `lx-report-generator`, and the version comes from
    tag is on `main`. It builds the wheels and the sdist, publishes them to PyPI
    through Trusted Publishing, and creates a GitHub release with the changelog
    notes.
-5. Merge `main` back into `prototype` with a pull request from `main` to
-   `prototype`, using a merge commit.
 
 `main` and `prototype` are protected by repository rulesets: changes need a pull
 request with passing `Rust checks` and `Version and changelog`, and review
-threads must be resolved. Force pushes and deletion are blocked. `main` accepts
-only merge commits from `prototype`, `release/*`, `hotfix/*` or `dependabot/*`.
+threads must be resolved. Force pushes and deletion are blocked. Pull requests
+to `main` are accepted only from `prototype`, `release/*`, `hotfix/*` or
+`dependabot/*`; only the daily promotion's GitHub App may bypass the pull
+request rule on `main`.
 
 To rehearse a release, run the `Release` workflow by hand from `prototype`. It
 publishes to TestPyPI, and only versions that are not there yet are accepted.
