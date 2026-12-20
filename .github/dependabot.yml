@@ -4,10 +4,11 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     # Updates go through prototype like any other change (see BRANCHING.md).
-    # Security updates still target main.
+    # Security updates are turned off (they always target main); the weekly
+    # cargo updates below, including indirect dependencies, carry the fixes.
     target-branch: prototype
     schedule:
-      interval: monthly
+      interval: weekly
     groups:
       actions:
         patterns: ["*"]
@@ -15,8 +16,10 @@ updates:
   - package-ecosystem: cargo
     directory: /
     target-branch: prototype
+    allow:
+      - dependency-type: all
     schedule:
-      interval: monthly
+      interval: weekly
     groups:
       cargo-minor:
         update-types: [minor, patch]
@@ -25,3 +28,14 @@ updates:
       # so image must stay on 0.24 until printpdf is upgraded.
       - dependency-name: image
         versions: [">=0.25"]
+
+  - package-ecosystem: uv
+    directory: /
+    target-branch: prototype
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-type: all
+    groups:
+      python-minor:
+        update-types: [minor, patch]
