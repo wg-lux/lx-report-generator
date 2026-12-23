@@ -19,7 +19,7 @@ struct Cli {
     output: PathBuf,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Clone, Default)]
 struct LayoutConfig {
     page_width_mm: Option<f64>,
     page_height_mm: Option<f64>,
@@ -31,23 +31,6 @@ struct LayoutConfig {
     paragraph_spacing_mm: Option<f64>,
     section_spacing_mm: Option<f64>,
     image_spacing_mm: Option<f64>,
-}
-
-impl Default for LayoutConfig {
-    fn default() -> Self {
-        Self {
-            page_width_mm: Some(210.0),
-            page_height_mm: Some(297.0),
-            margin_left_mm: Some(18.0),
-            margin_right_mm: Some(18.0),
-            margin_top_mm: Some(18.0),
-            margin_bottom_mm: Some(18.0),
-            line_height_mm: Some(5.2),
-            paragraph_spacing_mm: Some(3.0),
-            section_spacing_mm: Some(6.0),
-            image_spacing_mm: Some(4.0),
-        }
-    }
 }
 
 #[derive(Debug, Deserialize, Clone, Default)]
@@ -92,14 +75,17 @@ enum Block {
         width_mm: Option<f64>,
         height_mm: Option<f64>,
     },
-    ImageGrid {
-        title: Option<String>,
-        columns: Option<usize>,
-        cell_width_mm: Option<f64>,
-        cell_height_mm: Option<f64>,
-        image_paths: Vec<String>,
-        captions: Option<Vec<String>>,
-    },
+    ImageGrid(ImageGrid),
+}
+
+#[derive(Debug, Deserialize)]
+struct ImageGrid {
+    title: Option<String>,
+    columns: Option<usize>,
+    cell_width_mm: Option<f64>,
+    cell_height_mm: Option<f64>,
+    image_paths: Vec<String>,
+    captions: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -165,14 +151,9 @@ fn usable_block_mm(field: &str, value: Option<f64>, min: f64, max: f64) -> Optio
 /// Text shown in the PDF when an image cannot be loaded. It names only the
 /// file, so that server paths and OS error messages stay out of the report.
 fn missing_image_placeholder(raw_path: &str) -> String {
-    let name = Path::new(raw_path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if name.is_empty() {
-        "[image missing]".to_string()
-    } else {
-        format!("[image missing: {name}]")
+    match Path::new(raw_path).file_name() {
+        Some(name) => format!("[image missing: {}]", name.to_string_lossy()),
+        None => "[image missing]".to_string(),
     }
 }
 
@@ -276,13 +257,10 @@ impl Renderer {
     }
 
     fn ensure_vertical_space(&mut self, needed_mm: f64) {
-        let limit_y = self.margin_bottom_mm;
-        if self.cursor_y_mm - needed_mm < limit_y {
-            let (page, layer) =
+        if self.cursor_y_mm - needed_mm < self.margin_bottom_mm {
+            (self.page, self.layer) =
                 self.doc
                     .add_page(mm(self.page_width_mm), mm(self.page_height_mm), "layer");
-            self.page = page;
-            self.layer = layer;
             self.cursor_y_mm = self.page_height_mm - self.margin_top_mm;
         }
     }
@@ -305,36 +283,26 @@ impl Renderer {
         self.cursor_y_mm -= self.line_height_mm;
     }
 
-    fn estimate_chars_per_line(&self, font_size_pt: f64) -> usize {
-        chars_for_width(self.content_width_mm(), font_size_pt).max(20)
-    }
-
     fn wrap_text(&self, text: &str, font_size_pt: f64) -> Vec<String> {
-        let max_chars = self.estimate_chars_per_line(font_size_pt);
+        let max_chars = chars_for_width(self.content_width_mm(), font_size_pt).max(20);
         let mut out = Vec::new();
         for para in text.split('\n') {
-            let words: Vec<&str> = para.split_whitespace().collect();
-            if words.is_empty() {
-                out.push(String::new());
-                continue;
-            }
             let mut line = String::new();
-            for w in words {
-                let candidate = if line.is_empty() {
-                    w.to_string()
-                } else {
-                    format!("{} {}", line, w)
-                };
-                if candidate.chars().count() > max_chars && !line.is_empty() {
-                    out.push(line);
-                    line = w.to_string();
-                } else {
-                    line = candidate;
+            let mut used = 0;
+            for word in para.split_whitespace() {
+                let len = word.chars().count();
+                if used > 0 && used + 1 + len > max_chars {
+                    out.push(std::mem::take(&mut line));
+                    used = 0;
                 }
+                if used > 0 {
+                    line.push(' ');
+                    used += 1;
+                }
+                line.push_str(word);
+                used += len;
             }
-            if !line.is_empty() {
-                out.push(line);
-            }
+            out.push(line);
         }
         out
     }
@@ -376,15 +344,42 @@ impl Renderer {
         self.cursor_y_mm -= height_mm;
     }
 
-    fn resolve_image_path(&self, raw_path: &str) -> PathBuf {
-        let p = Path::new(raw_path);
-        if p.is_absolute() {
-            return p.to_path_buf();
+    fn load_image(&self, raw_path: &str) -> Option<image::DynamicImage> {
+        let path = self
+            .assets_root
+            .as_deref()
+            .unwrap_or(Path::new(""))
+            .join(raw_path);
+        match image::open(&path) {
+            Ok(img) => Some(img),
+            Err(err) => {
+                eprintln!("warning: cannot load image {}: {err}", path.display());
+                None
+            }
         }
-        if let Some(root) = &self.assets_root {
-            return root.join(p);
-        }
-        p.to_path_buf()
+    }
+
+    fn place_image(&self, img: &image::DynamicImage, x: f64, width: f64, height: f64) {
+        const DPI: f64 = 300.0;
+        let scale = |pixels: u32, target: f64| {
+            let native_mm = pixels as f64 * 25.4 / DPI;
+            if native_mm > 0.0 {
+                pdf_f32(target / native_mm)
+            } else {
+                1.0
+            }
+        };
+        Image::from_dynamic_image(img).add_to_layer(
+            self.current_layer(),
+            ImageTransform {
+                translate_x: Some(mm(x)),
+                translate_y: Some(mm(self.cursor_y_mm - height)),
+                rotate: None,
+                scale_x: Some(scale(img.width(), width)),
+                scale_y: Some(scale(img.height(), height)),
+                dpi: Some(pdf_f32(DPI)),
+            },
+        );
     }
 
     fn draw_image_block(
@@ -394,14 +389,9 @@ impl Renderer {
         width_mm: Option<f64>,
         height_mm: Option<f64>,
     ) {
-        let resolved = self.resolve_image_path(image_path);
-        let dyn_img = match image::open(&resolved) {
-            Ok(img) => img,
-            Err(err) => {
-                eprintln!("warning: cannot load image {}: {err}", resolved.display());
-                self.draw_paragraph(&missing_image_placeholder(image_path), CAPTION_FONT_PT);
-                return;
-            }
+        let Some(dyn_img) = self.load_image(image_path) else {
+            self.draw_paragraph(&missing_image_placeholder(image_path), CAPTION_FONT_PT);
+            return;
         };
 
         let (img_w_px, img_h_px) = (dyn_img.width() as f64, dyn_img.height() as f64);
@@ -421,48 +411,15 @@ impl Renderer {
         let target_h = height_mm.unwrap_or(target_w * (img_h_px / img_w_px));
         // Reserve room for the whole wrapped caption, so that a page break
         // cannot separate it from its image.
-        let caption_lines = caption
-            .map(|c| self.wrap_text(c, CAPTION_FONT_PT))
-            .unwrap_or_default();
-        let caption_h = if caption.is_some() {
-            self.paragraph_height_mm(caption_lines.len())
-        } else {
-            0.0
-        };
+        let caption_lines = caption.map(|c| self.wrap_text(c, CAPTION_FONT_PT));
+        let caption_h = caption_lines
+            .as_ref()
+            .map_or(0.0, |lines| self.paragraph_height_mm(lines.len()));
         self.ensure_vertical_space(target_h + self.image_spacing_mm + caption_h);
-
-        let image = Image::from_dynamic_image(&dyn_img);
-        let layer = self.current_layer();
-
-        let dpi = 300.0;
-        let img_w_mm_native = img_w_px * 25.4 / dpi;
-        let img_h_mm_native = img_h_px * 25.4 / dpi;
-        let scale_x = if img_w_mm_native > 0.0 {
-            target_w / img_w_mm_native
-        } else {
-            1.0
-        };
-        let scale_y = if img_h_mm_native > 0.0 {
-            target_h / img_h_mm_native
-        } else {
-            1.0
-        };
-
-        image.add_to_layer(
-            layer.clone(),
-            ImageTransform {
-                translate_x: Some(mm(self.margin_left_mm)),
-                translate_y: Some(mm(self.cursor_y_mm - target_h)),
-                rotate: None,
-                scale_x: Some(pdf_f32(scale_x)),
-                scale_y: Some(pdf_f32(scale_y)),
-                dpi: Some(pdf_f32(dpi)),
-            },
-        );
-
+        self.place_image(&dyn_img, self.margin_left_mm, target_w, target_h);
         self.cursor_y_mm -= target_h + self.image_spacing_mm;
-        if caption.is_some() {
-            self.draw_lines(&caption_lines, CAPTION_FONT_PT);
+        if let Some(lines) = caption_lines {
+            self.draw_lines(&lines, CAPTION_FONT_PT);
         }
     }
 
@@ -496,102 +453,50 @@ impl Renderer {
         }
     }
 
-    fn draw_image_grid(
-        &mut self,
-        title: Option<&str>,
-        columns: usize,
-        cell_width_mm: Option<f64>,
-        cell_height_mm: Option<f64>,
-        image_paths: &[String],
-        captions: Option<&[String]>,
-    ) {
-        if let Some(t) = title {
-            self.draw_heading(t, 3);
+    fn draw_image_grid(&mut self, grid: &ImageGrid) {
+        if let Some(title) = &grid.title {
+            self.draw_heading(title, 3);
         }
-        let cols = columns.max(1);
-        let (w, gap) = self.grid_cell_width_and_gap(cols, cell_width_mm);
+        let cols = grid.columns.unwrap_or(3).max(1);
+        let (w, gap) = self.grid_cell_width_and_gap(cols, grid.cell_width_mm);
         let cell_height_mm = usable_block_mm(
             "image_grid.cell_height_mm",
-            cell_height_mm,
+            grid.cell_height_mm,
             MIN_SIZE_MM,
             self.page_height_mm,
         );
         let h = cell_height_mm.unwrap_or(w * 0.75);
 
-        for (idx, img_path) in image_paths.iter().enumerate() {
-            let col = idx % cols;
-            if col == 0 {
-                // new row
-                let row_space = h + self.line_height_mm + self.image_spacing_mm * 2.0;
-                self.ensure_vertical_space(row_space);
-            }
-
-            let x = self.margin_left_mm + (col as f64) * (w + gap);
-            let y_top = self.cursor_y_mm;
-            let resolved = self.resolve_image_path(img_path);
-            let dyn_img = match image::open(&resolved) {
-                Ok(img) => img,
-                Err(err) => {
-                    eprintln!("warning: cannot load image {}: {err}", resolved.display());
-                    let layer = self.current_layer();
+        let mut captions = grid.captions.as_deref().unwrap_or_default().iter();
+        let row_height = h + self.line_height_mm;
+        for row in grid.image_paths.chunks(cols) {
+            self.ensure_vertical_space(row_height + self.image_spacing_mm * 2.0);
+            let layer = self.current_layer();
+            for (col, path) in row.iter().enumerate() {
+                let x = self.margin_left_mm + col as f64 * (w + gap);
+                let caption = captions.next();
+                let Some(img) = self.load_image(path) else {
                     layer.use_text(
                         "[img missing]",
                         8.0,
                         mm(x),
-                        mm(y_top - 4.0),
+                        mm(self.cursor_y_mm - 4.0),
                         &self.font_regular,
                     );
-                    if col == cols - 1 || idx == image_paths.len() - 1 {
-                        self.cursor_y_mm -= h + self.line_height_mm + self.image_spacing_mm;
-                    }
                     continue;
-                }
-            };
-
-            let image = Image::from_dynamic_image(&dyn_img);
-            let img_w_px = dyn_img.width() as f64;
-            let img_h_px = dyn_img.height() as f64;
-            let dpi = 300.0;
-            let native_w_mm = img_w_px * 25.4 / dpi;
-            let native_h_mm = img_h_px * 25.4 / dpi;
-            let scale_x = if native_w_mm > 0.0 {
-                w / native_w_mm
-            } else {
-                1.0
-            };
-            let scale_y = if native_h_mm > 0.0 {
-                h / native_h_mm
-            } else {
-                1.0
-            };
-
-            image.add_to_layer(
-                self.current_layer(),
-                ImageTransform {
-                    translate_x: Some(mm(x)),
-                    translate_y: Some(mm(y_top - h)),
-                    rotate: None,
-                    scale_x: Some(pdf_f32(scale_x)),
-                    scale_y: Some(pdf_f32(scale_y)),
-                    dpi: Some(pdf_f32(dpi)),
-                },
-            );
-
-            if let Some(caps) = captions {
-                if let Some(cap) = caps.get(idx) {
-                    self.current_layer().use_text(
+                };
+                self.place_image(&img, x, w, h);
+                if let Some(cap) = caption {
+                    layer.use_text(
                         fit_to_width(cap, w, GRID_CAPTION_FONT_PT),
                         pdf_f32(GRID_CAPTION_FONT_PT),
                         mm(x),
-                        mm(y_top - h - 3.0),
+                        mm(self.cursor_y_mm - h - 3.0),
                         &self.font_regular,
                     );
                 }
             }
-
-            if col == cols - 1 || idx == image_paths.len() - 1 {
-                self.cursor_y_mm -= h + self.line_height_mm + self.image_spacing_mm;
-            }
+            self.cursor_y_mm -= row_height + self.image_spacing_mm;
         }
         self.cursor_y_mm -= self.image_spacing_mm;
     }
@@ -602,19 +507,15 @@ impl Renderer {
             self.draw_paragraph(sub, 10.0);
         }
         if let Some(h) = &payload.header {
-            let mut meta_lines = Vec::new();
-            if let Some(v) = &h.center_name {
-                meta_lines.push(format!("Center: {}", v));
-            }
-            if let Some(v) = &h.patient_label {
-                meta_lines.push(format!("Patient: {}", v));
-            }
-            if let Some(v) = &h.examination_date {
-                meta_lines.push(format!("Examination date: {}", v));
-            }
-            if let Some(v) = &h.report_version {
-                meta_lines.push(format!("Version: {}", v));
-            }
+            let meta_lines: Vec<_> = [
+                ("Center", &h.center_name),
+                ("Patient", &h.patient_label),
+                ("Examination date", &h.examination_date),
+                ("Version", &h.report_version),
+            ]
+            .into_iter()
+            .filter_map(|(name, value)| value.as_ref().map(|v| format!("{name}: {v}")))
+            .collect();
             if !meta_lines.is_empty() {
                 self.draw_paragraph(&meta_lines.join(" | "), 9.0);
             }
@@ -645,13 +546,7 @@ impl Renderer {
                     if sentence.enabled == Some(false) {
                         continue;
                     }
-                    let mut vars = base.clone();
-                    if let Some(extra) = sentence.variables {
-                        for (k, v) in extra {
-                            vars.insert(k, v);
-                        }
-                    }
-                    let rendered = render_template_sentence(&sentence.template, &vars);
+                    let rendered = render_template_sentence(&sentence, &base);
                     if !rendered.trim().is_empty() {
                         rendered_lines.push(rendered);
                     }
@@ -664,21 +559,7 @@ impl Renderer {
                 width_mm,
                 height_mm,
             } => self.draw_image_block(&image_path, caption.as_deref(), width_mm, height_mm),
-            Block::ImageGrid {
-                title,
-                columns,
-                cell_width_mm,
-                cell_height_mm,
-                image_paths,
-                captions,
-            } => self.draw_image_grid(
-                title.as_deref(),
-                columns.unwrap_or(3),
-                cell_width_mm,
-                cell_height_mm,
-                &image_paths,
-                captions.as_deref(),
-            ),
+            Block::ImageGrid(grid) => self.draw_image_grid(&grid),
         }
     }
 
@@ -694,7 +575,11 @@ impl Renderer {
     }
 }
 
-fn render_template_sentence(template: &str, vars: &BTreeMap<String, String>) -> String {
+fn render_template_sentence(
+    sentence: &SentenceTemplate,
+    base: &BTreeMap<String, String>,
+) -> String {
+    let template = &sentence.template;
     let mut out = String::with_capacity(template.len() + 16);
     let bytes = template.as_bytes();
     let mut i = 0;
@@ -702,7 +587,12 @@ fn render_template_sentence(template: &str, vars: &BTreeMap<String, String>) -> 
         if bytes[i] == b'{' {
             if let Some(end) = template[i + 1..].find('}') {
                 let key = &template[i + 1..i + 1 + end];
-                if let Some(val) = vars.get(key) {
+                if let Some(val) = sentence
+                    .variables
+                    .as_ref()
+                    .and_then(|vars| vars.get(key))
+                    .or_else(|| base.get(key))
+                {
                     out.push_str(val);
                 }
                 i += end + 2;
