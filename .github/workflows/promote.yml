@@ -30,7 +30,7 @@ jobs:
     # Pinned to a reviewed hub commit, because this job receives a key that can
     # move main. To update: change the SHA in the hub's standards/ and roll out
     # with `lx-eco standards --write` (docs/maintenance/promotion.md).
-    uses: wg-lux/lx-ecosystem/.github/workflows/reusable-promote.yml@95a3ba23233d37574696b74822af30e5be890e95
+    uses: wg-lux/lx-ecosystem/.github/workflows/reusable-promote.yml@eb5c8a054a1e8077ab5ace4dab2bd30bc313bf56
     with:
       app-id: ${{ vars.LX_PROMOTE_APP_ID }}
       dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
